@@ -1,0 +1,101 @@
+Email Header Forensics & Threat Intelligence Analysis: Automated Financial Statement Verification
+
+Executive Summary
+This repository documents a SOC Tier-1 / Tier-2 email forensic investigation performed on an inbound automated financial statement (`"Daily Confirmation"`) purporting to originate from **TenTrade** (`noreply@tentrade.com`) via **Evalanch Ltd.** / **MetaTrader 5 Trade Report Generator**. 
+
+Because financial confirmations and trading account statements are high-value lures frequently spoofed in Business Email Compromise (BEC) and credential-harvesting campaigns, a full header inspection, cryptographic authentication audit (SPF, DKIM, DMARC, ARC), and OSINT IP reputation check were conducted.
+
+**Final Verdict:** **LEGITIMATE (Benign)** — Cryptographic signatures align with the sending domain, relay infrastructure matches authorized third-party SMTP providers (`turbo-smtp.net`), and origin IP threat intelligence shows zero malicious indicators.
+
+
+🛠️ Tools & Methodology
+* **Gmail "Show Original"**: Initial triage, Message-ID extraction, and high-level SPF/DKIM/DMARC verification.
+* **MXToolbox Email Header Analyzer**: Hop-by-hop SMTP routing trace, latency inspection, and DNS SPF record evaluation.
+* **AbuseIPDB**: Crowdsourced IP abuse confidence scoring, ISP/ASN attribution, and geolocation verification.
+* **VirusTotal**: Multi-engine threat intelligence, passive DNS, and network infrastructure reputation analysis.
+* **Base64 Decoder**: Payload inspection of the MIME-encoded HTML body and embedded tracking pixels.
+
+
+ 📋 Email Metadata & Indicators of Compromise (IoCs)
+
+| Artifact | Value |
+| :--- | :--- |
+| **Subject** | `Daily Confirmation` |
+| **Display Sender (`From`) | `<noreply@tentrade.com>` |
+| **Envelope Sender (`Return-Path`)** | `<noreply@tentrade.com>` |
+| **Recipient (`To`)** | `<*******leke@gmail.com>` |
+| **Message-ID** | `<a3187948$20261127000059@WIN-IRDBLTAI1U1>` |
+| **User-Agent** | `MetaTrader 5 Trade Report Generator` |
+| **Date / Timestamp** | `Fri, 27 Nov 2026 00:00:59 +0200` (`Thu, 26 Nov 2026 14:01:00 PST`) |
+| **Originating Client IP** | `176.126.66.4` (Originating MT5 Server) |
+| **Outbound SMTP Relay IP** | `185.228.37.134` (`ebifccidhbde.ams03.turbo-smtp.net`) |
+| **Tracking Domain** | `tsmtplink.com` (TurboSMTP open-tracking pixel) |
+
+
+## 🔐 1. Email Authentication & Alignment Audit
+
+### Gmail Original Header & MXToolbox Verification
+Inspection of the `Authentication-Results` and `ARC-Authentication-Results` headers confirms full pass and domain alignment across all three primary email authentication protocols:
+
+* **SPF (Sender Policy Framework):** `PASS`
+  * **Authorized IP:** `185.228.37.134`
+  * **SPF Record:** `v=spf1 include:_spf.google.com include:spf.turbo-smtp.com include:sendgrid.net ~all`
+  * **Analysis:** The sending domain `tentrade.com` explicitly authorizes `spf.turbo-smtp.com` in its DNS TXT record. MXToolbox confirmed valid syntax, zero recursive/void DNS lookup errors, and strict IP authorization.
+* **DKIM (DomainKeys Identified Mail):** `PASS`
+  * **Signing Domain (`d=`):** `tentrade.com`
+  * **Selector (`s=`):** `turbo-smtp`
+  * **Algorithm:** `rsa-sha256`
+  * **Analysis:** Cryptographic body hash (`bh=`) and header signatures verified intact with no transit tampering.
+* **DMARC (Domain-based Message Authentication, Reporting, and Conformance):** `PASS`
+  * **Policy:** `p=QUARANTINE; sp=QUARANTINE; dis=NONE`
+  * **Alignment:** Both `Return-Path` (`noreply@tentrade.com`) and DKIM (`d=tentrade.com`) align strictly with the `From` header domain (`tentrade.com`).
+
+
+## 🌐 2. SMTP Routing Path & Network Forensics
+
+Tracing the `Received` headers from bottom (origin) to top (destination) reveals a clean, low-latency, two-hop delivery path:
+
+1. **Hop 1 (Origin Server $\rightarrow$ Outbound Relay):**
+   * `176.126.66.4` $\rightarrow$ `turbo-smtp.com` (`26 Nov 2026 22:00:59 UTC`)
+   * Generated automatically by `MetaTrader 5 Trade Report Generator` on host `WIN-IRDBLTAI1U1`.
+2. **Hop 2 (Outbound Relay $\rightarrow$ Recipient MX):**
+   * `ebifccidhbde.ams03.turbo-smtp.net [185.228.37.134]` $\rightarrow$ `mx.google.com` (`26 Nov 2026 22:01:00 UTC`)
+   * Secured via **TLS 1.3** (`TLS_AES_256_GCM_SHA384`, 256-bit encryption). Total transit time: **~1 second**.
+
+---
+
+## 🛡️ 3. Threat Intelligence & IP Reputation Analysis
+
+To ensure the originating server (`176.126.66.4`) was not a compromised host or malicious infrastructure, OSINT enrichment was performed across two threat intelligence platforms:
+
+### AbuseIPDB Enrichment (`176.126.66.4`)
+* **Abuse Confidence Score:** `0%` (Low Risk — Not found in abuse database)
+* **ISP / Organization:** TerraTransit AG / S.s Netshop Internet Services Ltd
+* **ASN:** `AS216151`
+* **Usage Type:** Fixed Line ISP / Hosting
+* **Geolocation:** United Kingdom (GB)
+
+### VirusTotal Enrichment (`176.126.66.4`)
+* **Community / Security Vendor Score:** `0 / 92` malicious detections
+* **Network CIDR:** `176.126.66.0/24` (RIPE NCC)
+* **Behavioral Notes:** 4 historical files observed communicating with this IP (consistent with commercial MetaTrader 5 trading server terminals connecting to broker infrastructure), with zero malicious flags from 92 security vendors.
+
+> 📸 *See `screenshots/05_abuseipdb_origin_ip.png` and `screenshots/06_virustotal_origin_ip.png`.*
+
+---
+
+## 📄 4. Payload & Body Inspection
+
+The email body (`Content-Type: text/html; charset="UTF-8"`, `Content-Transfer-Encoding: base64`) was decoded and inspected for obfuscated phishing links, credential harvesters, or malicious attachments:
+* **Attachments:** None.
+* **HTML Content:** Renders a standard MetaTrader 5 daily trading account ledger for **Evalanch Ltd.** (Account `792309`, Currency `USD`), summarizing executed currency pair orders (`EURUSD`, `USDJPY`, `USDCHF`) and closed P/L (`-16.43`).
+* **External Links:** Contains a single `1x1` transparent tracking pixel hosted on `tsmtplink.com` (standard TurboSMTP delivery/open telemetry) and zero clickable external call-to-action (CTA) links requesting login credentials.
+
+---
+
+## ✅ Conclusion & SOC Recommendations
+
+1. **Disposition:** Close alert/investigation as **False Positive / Benign Automated Notification**.
+2. **Key Takeaways:**
+   * Legitimate trading platforms frequently use internal Windows hosts (`WIN-IRDBLTAI1U1`) running MetaTrader 5 report generators that relay mail through third-party transactional SMTP providers (TurboSMTP).
+   * Verifying **SPF DNS includes** (`include:spf.turbo-smtp.com`) alongside **DKIM alignment** (`s=turbo-smtp`) is critical to distinguishing authorized third-party SaaS/SMTP relays from unauthorized spoofing.
